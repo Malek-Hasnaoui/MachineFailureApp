@@ -1,0 +1,58 @@
+{% extends 'predictions/base.html' %}
+{% block title %}Predict{% endblock %}
+{% block content %}
+<div class="page-heading"><h1>Machine Prediction</h1><p>Run a single analysis or process a batch CSV file</p></div>
+<div class="row g-4">
+  <div class="col-lg-7">
+    <div class="card">
+      <div class="card-header"><h1 class="h5 mb-0">Single machine prediction</h1></div>
+      <div class="card-body">
+        <form method="post">
+          {% csrf_token %}
+          <div class="row g-3">
+            <div class="col-md-6"><label class="form-label">Machine type</label><select name="machine_type" class="form-select" required><option value="L">L</option><option value="M">M</option><option value="H">H</option></select></div>
+            <div class="col-md-6"><label class="form-label">Air temperature [K]</label><input type="number" step="0.01" name="air_temperature" class="form-control" value="300" required></div>
+            <div class="col-md-6"><label class="form-label">Process temperature [K]</label><input type="number" step="0.01" name="process_temperature" class="form-control" value="310" required></div>
+            <div class="col-md-6"><label class="form-label">Rotational speed [rpm]</label><input type="number" step="0.1" name="rotational_speed" class="form-control" value="1550" required></div>
+            <div class="col-md-6"><label class="form-label">Torque [Nm]</label><input type="number" step="0.01" name="torque" class="form-control" value="40" required></div>
+            <div class="col-md-6"><label class="form-label">Tool wear [min]</label><input type="number" step="0.1" name="tool_wear" class="form-control" value="100" required></div>
+          </div>
+          <button class="btn btn-primary mt-4" type="submit">Predict</button>
+        </form>
+      </div>
+    </div>
+  </div>
+  <div class="col-lg-5">
+    <div class="card">
+      <div class="card-header"><h2 class="h5 mb-0">Batch CSV prediction</h2></div>
+      <div class="card-body">
+        <form method="post" enctype="multipart/form-data">
+          {% csrf_token %}
+          <label class="form-label">Upload CSV</label>
+          <input type="file" name="csv_file" accept=".csv,text/csv" class="form-control" required>
+          <button class="btn btn-outline-primary mt-3" type="submit">Process CSV</button>
+        </form>
+      </div>
+    </div>
+  </div>
+</div>
+
+{% if result is not None %}
+<div class="alert {% if result == 1 %}alert-danger{% else %}alert-success{% endif %} mt-4">
+  <h2 class="h4">{% if result == 1 %}Failure (1){% else %}Normal (0){% endif %}</h2>
+  <p class="mb-0">Confidence: {{ probability|floatformat:1 }}%</p>
+</div>
+{% endif %}
+
+{% if batch_results %}
+<div class="card mt-4">
+  <div class="card-header">Batch results</div>
+  <div class="table-responsive">
+    <table class="table table-striped mb-0">
+      <thead><tr><th>CSV row</th><th>Type</th><th>Prediction</th><th>Confidence</th></tr></thead>
+      <tbody>{% for row in batch_results %}<tr><td>{{ row.row }}</td><td>{{ row.machine_type }}</td><td><span class="badge {% if row.result %}bg-danger{% else %}bg-success{% endif %}">{{ row.label }} ({{ row.result }})</span></td><td>{{ row.probability }}%</td></tr>{% endfor %}</tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+{% endblock %}

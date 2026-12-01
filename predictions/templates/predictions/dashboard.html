@@ -1,0 +1,55 @@
+{% extends 'predictions/base.html' %}
+{% block title %}Dashboard{% endblock %}
+{% block content %}
+<div class="page-heading d-flex justify-content-between align-items-end">
+  <div><h1>Machine Failure Dashboard</h1><p>Monitor predictions and model performance</p></div>
+  <a href="{% url 'prediction' %}" class="btn btn-primary">New prediction</a>
+</div>
+<div class="row g-3 mb-4">
+  <div class="col-sm-6 col-xl-3"><div class="card metric-card"><div class="card-body d-flex justify-content-between"><div><div class="metric-label">Total Predictions</div><div class="metric-value mt-2">{{ total }}</div></div><div class="metric-icon">Σ</div></div></div></div>
+  <div class="col-sm-6 col-xl-3"><div class="card metric-card"><div class="card-body d-flex justify-content-between"><div><div class="metric-label">Normal</div><div class="metric-value mt-2 text-success">{{ normal }}</div></div><div class="metric-icon bg-success-subtle text-success">✓</div></div></div></div>
+  <div class="col-sm-6 col-xl-3"><div class="card metric-card"><div class="card-body d-flex justify-content-between"><div><div class="metric-label">Failures</div><div class="metric-value mt-2 text-danger">{{ failures }}</div></div><div class="metric-icon bg-danger-subtle text-danger">!</div></div></div></div>
+  <div class="col-sm-6 col-xl-3"><div class="card metric-card"><div class="card-body d-flex justify-content-between"><div><div class="metric-label">Failure Rate</div><div class="metric-value mt-2">{{ failure_rate }}%</div></div><div class="metric-icon bg-warning-subtle text-warning">%</div></div></div></div>
+</div>
+
+<div class="row g-3 mb-4">
+  <div class="col-lg-8">
+    <div class="card"><div class="card-header">Predictions over time</div><div class="card-body"><canvas id="trendChart"></canvas></div></div>
+  </div>
+  <div class="col-lg-4">
+    <div class="card"><div class="card-header">Model performance</div>
+      <div class="card-body">
+        <dl class="row mb-0">
+          <dt class="col-6">Accuracy</dt><dd class="col-6">{{ metrics.accuracy|default_if_none:"N/A" }}</dd>
+          <dt class="col-6">Precision</dt><dd class="col-6">{{ metrics.precision|default_if_none:"N/A" }}</dd>
+          <dt class="col-6">Recall</dt><dd class="col-6">{{ metrics.recall|default_if_none:"N/A" }}</dd>
+          <dt class="col-6">F1 score</dt><dd class="col-6">{{ metrics.f1|default_if_none:"N/A" }}</dd>
+        </dl>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-header">Recent prediction history</div>
+  <div class="table-responsive">
+    <table class="table table-striped mb-0">
+      <thead><tr><th>Date</th><th>Type</th><th>Air [K]</th><th>Speed [rpm]</th><th>Torque [Nm]</th><th>Wear [min]</th><th>Result</th><th>Probability</th></tr></thead>
+      <tbody>
+      {% for item in recent_predictions %}
+        <tr><td>{{ item.created_at|date:"Y-m-d H:i" }}</td><td>{{ item.machine_type }}</td><td>{{ item.air_temperature|floatformat:1 }}</td><td>{{ item.rotational_speed|floatformat:0 }}</td><td>{{ item.torque|floatformat:1 }}</td><td>{{ item.tool_wear|floatformat:0 }}</td><td><span class="badge {% if item.result %}bg-danger{% else %}bg-success{% endif %}">{% if item.result %}Failure (1){% else %}Normal (0){% endif %}</span></td><td>{{ item.probability|floatformat:1 }}%</td></tr>
+      {% empty %}
+        <tr><td colspan="8" class="text-center py-4">No predictions yet.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+<script>
+new Chart(document.getElementById('trendChart'), {
+  type: 'line',
+  data: { labels: {{ dates|safe }}, datasets: [{ label: 'Predictions', data: {{ trend_counts|safe }}, borderColor: '#2563eb', backgroundColor:'rgba(37,99,235,.08)', fill:true, pointRadius:3, tension:.35 }] },
+  options: { responsive:true, maintainAspectRatio:true, plugins:{legend:{display:false}}, scales:{y:{beginAtZero:true, ticks:{precision:0}, grid:{color:'#edf2f7'}}, x:{grid:{display:false}}}}
+});
+</script>
+{% endblock %}

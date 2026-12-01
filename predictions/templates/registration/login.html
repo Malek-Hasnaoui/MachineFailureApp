@@ -1,0 +1,20 @@
+{% extends 'predictions/base.html' %}
+{% block title %}Login{% endblock %}
+{% block content %}
+<div class="card auth-card">
+      <div class="card-body">
+        <div class="text-center mb-4">
+          <div class="brand-mark mx-auto mb-3" style="width:48px;height:48px;border-radius:13px;">MF</div>
+          <h1 class="h4 fw-bold mb-1">Welcome back</h1>
+          <p class="text-secondary small">Sign in to access the prediction platform</p>
+        </div>
+        <form method="post">
+          {% csrf_token %}
+          {{ form.as_p }}
+          {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
+          <button class="btn btn-primary w-100 mt-2" type="submit">Sign in</button>
+          <p class="text-center text-secondary small mt-3 mb-0">New here? <a href="{% url 'register' %}">Create an account</a></p>
+        </form>
+      </div>
+</div>
+{% endblock %}
