@@ -23,7 +23,7 @@ FEATURE_NAMES = [
 ]
 
 
-def generate_demo_data(rows=6000, random_state=42):
+def generate_demo_data(rows=12000, random_state=42):
     rng = np.random.default_rng(random_state)
     machine_type = rng.choice([0, 1, 2], size=rows)
     air_temperature = rng.normal(300, 2.5, rows)
@@ -33,14 +33,15 @@ def generate_demo_data(rows=6000, random_state=42):
     tool_wear = rng.uniform(0, 250, rows)
 
     risk = (
-        (tool_wear > 190) * 1.4
+        (tool_wear > 190) * 1.5
         + (torque > 52) * 1.5
-        + (rotational_speed < 1400) * 1.1
-        + (machine_type == 2) * 0.4
-        + ((process_temperature - air_temperature) > 12) * 0.7
+        + (rotational_speed < 1400) * 1.2
+        + (machine_type == 2) * 0.5
+        + ((process_temperature - air_temperature) > 12) * 0.8
     )
-    probability = 1 / (1 + np.exp(-(risk - 2.2)))
-    failure = rng.random(rows) < probability
+    failure = (
+        risk + rng.normal(0, 0.55, rows) >= 2.2
+    )
     features = np.column_stack([
         air_temperature,
         process_temperature,
@@ -64,8 +65,8 @@ def train():
 
     X_train, y_train = SMOTE(random_state=42).fit_resample(X_train, y_train)
     model = RandomForestClassifier(
-        n_estimators=200,
-        max_depth=12,
+        n_estimators=300,
+        max_depth=14,
         random_state=42,
         class_weight='balanced',
     )

@@ -18,6 +18,7 @@ class Prediction(models.Model):
     tool_wear = models.FloatField()
     result = models.IntegerField()
     probability = models.FloatField()
+    prediction_horizon = models.CharField(max_length=10, default='24h')
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

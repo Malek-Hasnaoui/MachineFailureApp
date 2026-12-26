@@ -22,6 +22,7 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 MODEL_DIR = BASE_DIR / 'ml_models'
 MODEL_PATH = MODEL_DIR / 'random_forest_model.pkl'
 TYPE_MAP = {'L': 0, 'M': 1, 'H': 2}
+HORIZON_MAP = {'24h': 'within 24 hours', '7d': 'within 7 days', '30d': 'within 30 days'}
 MODEL_FEATURES = [
     'Air temperature [K]',
     'Process temperature [K]',
@@ -126,6 +127,8 @@ def dashboard(request):
 def prediction(request):
     result = None
     probability = None
+    prediction_details = None
+    batch_results = request.session.pop('batch_results', None)
     if request.method == 'POST':
         if request.FILES.get('csv_file'):
             return batch_prediction(request)
@@ -133,6 +136,9 @@ def prediction(request):
             machine_type = request.POST['machine_type'].upper()
             if machine_type not in TYPE_MAP:
                 raise ValueError('Invalid machine type')
+            prediction_horizon = request.POST.get('prediction_horizon', '24h')
+            if prediction_horizon not in HORIZON_MAP:
+                raise ValueError('Invalid prediction horizon')
             air_temperature = float(request.POST['air_temperature'])
             process_temperature = float(request.POST['process_temperature'])
             rotational_speed = float(request.POST['rotational_speed'])
@@ -147,6 +153,23 @@ def prediction(request):
                 machine_type, air_temperature, process_temperature,
                 rotational_speed, torque, tool_wear
             )
+            temperature_difference = process_temperature - air_temperature
+            risk_factors = []
+            if tool_wear > 190:
+                risk_factors.append('tool wear above 190 min')
+            if torque > 52:
+                risk_factors.append('torque above 52 Nm')
+            if rotational_speed < 1400:
+                risk_factors.append('rotational speed below 1400 rpm')
+            if temperature_difference > 12:
+                risk_factors.append('process-air temperature difference above 12 K')
+            if machine_type == 'H':
+                risk_factors.append('machine type H')
+            prediction_details = {
+                'machine_type': machine_type,
+                'risk_factors': risk_factors,
+                'horizon': HORIZON_MAP[prediction_horizon],
+            }
             Prediction.objects.create(
                 user=request.user,
                 machine_type=machine_type,
@@ -157,6 +180,7 @@ def prediction(request):
                 tool_wear=tool_wear,
                 result=result,
                 probability=round(probability * 100, 1),
+                prediction_horizon=prediction_horizon,
             )
             messages.success(request, 'Prediction saved to history.')
         except (KeyError, ValueError, RuntimeError) as exc:
@@ -165,12 +189,18 @@ def prediction(request):
     return render(request, 'predictions/prediction.html', {
         'result': result,
         'probability': round(probability * 100, 1) if probability is not None else None,
+        'prediction_details': prediction_details,
+        'batch_results': batch_results,
     })
 
 
 @login_required
 def batch_prediction(request):
     csv_file = request.FILES['csv_file']
+    prediction_horizon = request.POST.get('prediction_horizon', '24h')
+    if prediction_horizon not in HORIZON_MAP:
+        messages.error(request, 'Invalid prediction horizon.')
+        return redirect('prediction')
     if not csv_file.name.lower().endswith('.csv'):
         messages.error(request, 'Please upload a CSV file.')
         return redirect('prediction')
@@ -232,10 +262,12 @@ def batch_prediction(request):
                 tool_wear=values[4],
                 result=result,
                 probability=round(probability * 100, 1),
+                prediction_horizon=prediction_horizon,
             ))
             batch_results.append({
                 'row': row_number,
                 'machine_type': machine_type,
+                'horizon': HORIZON_MAP[prediction_horizon],
                 'result': result,
                 'label': 'Failure' if result else 'Normal',
                 'probability': round(probability * 100, 1),
@@ -244,9 +276,8 @@ def batch_prediction(request):
         with transaction.atomic():
             Prediction.objects.bulk_create(history, batch_size=1000)
         messages.success(request, f'{len(batch_results)} rows processed.')
-        return render(request, 'predictions/prediction.html', {
-            'batch_results': batch_results,
-        })
+        request.session['batch_results'] = batch_results
+        return redirect('prediction')
     except (UnicodeDecodeError, csv.Error, KeyError, ValueError,
             RuntimeError) as exc:
         messages.error(request, str(exc))
