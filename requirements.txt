@@ -2,4 +2,5 @@ django>=6.1,<6.2
 imbalanced-learn>=0.14,<0.15
 joblib>=1.6,<2
 numpy>=2.5,<3
+pandas>=2.2,<4
 scikit-learn>=1.10,<2

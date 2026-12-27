@@ -3,14 +3,17 @@ import io
 import json
 import joblib
 import math
+import smtplib
 from pathlib import Path
 from functools import lru_cache
 
+from django.conf import settings
 from django.db.models import Count
 from django.db.models.functions import TruncDate
 from django.db import transaction
 from django.shortcuts import redirect, render
 from django.contrib import messages
+from django.core.mail import send_mail
 from django.contrib.auth import login
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.forms import UserCreationForm
@@ -22,7 +25,6 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 MODEL_DIR = BASE_DIR / 'ml_models'
 MODEL_PATH = MODEL_DIR / 'random_forest_model.pkl'
 TYPE_MAP = {'L': 0, 'M': 1, 'H': 2}
-HORIZON_MAP = {'24h': 'within 24 hours', '7d': 'within 7 days', '30d': 'within 30 days'}
 MODEL_FEATURES = [
     'Air temperature [K]',
     'Process temperature [K]',
@@ -36,6 +38,7 @@ MODEL_FEATURES = [
 
 @lru_cache(maxsize=1)
 def load_model():
+    """Tchargi el modele w el scaler marra wahda w tkhallihom cached."""
     if not MODEL_PATH.exists():
         return None, None
 
@@ -54,6 +57,7 @@ def load_model():
 
 
 def predict_features(feature_rows):
+    """Tscale el mesures w traja3 natijet el prediction w el probabilite."""
     model, scaler = load_model()
     if model is None:
         raise RuntimeError(
@@ -73,6 +77,7 @@ def predict_features(feature_rows):
 
 
 def machine_features(machine_type, values):
+    """T7awwel type mta3 el machine lel format elli yest7a9ou el modele."""
     return [
         *values,
         int(machine_type == 'L'),
@@ -82,14 +87,36 @@ def machine_features(machine_type, values):
 
 def predict_row(machine_type, air_temperature, process_temperature,
                 rotational_speed, torque, tool_wear):
+    """Tjamma3 mesures machine wa7da w ta3melha prediction."""
     values = [
         air_temperature, process_temperature, rotational_speed, torque, tool_wear
     ]
     return predict_features([machine_features(machine_type, values)])[0]
 
 
+def send_failure_alert(message):
+    """Tba3ath email alert ki el modele yetwa9a3 panne."""
+    if not settings.MAIL_ALERT_TO:
+        raise RuntimeError('Configure MAIL_ALERT_TO to receive failure alerts.')
+    if not settings.EMAIL_HOST or not settings.DEFAULT_FROM_EMAIL:
+        raise RuntimeError(
+            'Configure EMAIL_HOST and DEFAULT_FROM_EMAIL to send failure alerts.'
+        )
+
+    sent_count = send_mail(
+        'Machine failure prediction alert',
+        message,
+        settings.DEFAULT_FROM_EMAIL,
+        [settings.MAIL_ALERT_TO],
+        fail_silently=False,
+    )
+    if sent_count != 1:
+        raise RuntimeError('The failure alert email was not accepted for delivery.')
+
+
 @login_required
 def dashboard(request):
+    """Twarri statistiques w historique predictions mta3 el user."""
     predictions = Prediction.objects.filter(user=request.user)
     total = predictions.count()
     failures = predictions.filter(result=1).count()
@@ -125,6 +152,7 @@ def dashboard(request):
 
 @login_required
 def prediction(request):
+    """Tetsarref fi prediction wa7da wala tab3ath CSV lel traitement batch."""
     result = None
     probability = None
     prediction_details = None
@@ -136,9 +164,6 @@ def prediction(request):
             machine_type = request.POST['machine_type'].upper()
             if machine_type not in TYPE_MAP:
                 raise ValueError('Invalid machine type')
-            prediction_horizon = request.POST.get('prediction_horizon', '24h')
-            if prediction_horizon not in HORIZON_MAP:
-                raise ValueError('Invalid prediction horizon')
             air_temperature = float(request.POST['air_temperature'])
             process_temperature = float(request.POST['process_temperature'])
             rotational_speed = float(request.POST['rotational_speed'])
@@ -168,7 +193,6 @@ def prediction(request):
             prediction_details = {
                 'machine_type': machine_type,
                 'risk_factors': risk_factors,
-                'horizon': HORIZON_MAP[prediction_horizon],
             }
             Prediction.objects.create(
                 user=request.user,
@@ -180,9 +204,26 @@ def prediction(request):
                 tool_wear=tool_wear,
                 result=result,
                 probability=round(probability * 100, 1),
-                prediction_horizon=prediction_horizon,
             )
             messages.success(request, 'Prediction saved to history.')
+            if result == 1:
+                alert_message = (
+                    'A machine failure was predicted.\n\n'
+                    f'Machine type: {machine_type}\n'
+                    f'Air temperature: {air_temperature} K\n'
+                    f'Process temperature: {process_temperature} K\n'
+                    f'Rotational speed: {rotational_speed} rpm\n'
+                    f'Torque: {torque} Nm\n'
+                    f'Tool wear: {tool_wear} min\n'
+                    f'Model confidence: {probability * 100:.1f}%'
+                )
+                try:
+                    send_failure_alert(alert_message)
+                except (OSError, RuntimeError, smtplib.SMTPException, ValueError) as exc:
+                    messages.error(
+                        request,
+                        f'Prediction saved, but the failure alert email could not be sent: {exc}',
+                    )
         except (KeyError, ValueError, RuntimeError) as exc:
             messages.error(request, str(exc))
 
@@ -196,11 +237,8 @@ def prediction(request):
 
 @login_required
 def batch_prediction(request):
+    """Tvalidate CSV, ta3mel prediction lel machines lkol w tsajjel el natayej."""
     csv_file = request.FILES['csv_file']
-    prediction_horizon = request.POST.get('prediction_horizon', '24h')
-    if prediction_horizon not in HORIZON_MAP:
-        messages.error(request, 'Invalid prediction horizon.')
-        return redirect('prediction')
     if not csv_file.name.lower().endswith('.csv'):
         messages.error(request, 'Please upload a CSV file.')
         return redirect('prediction')
@@ -262,12 +300,10 @@ def batch_prediction(request):
                 tool_wear=values[4],
                 result=result,
                 probability=round(probability * 100, 1),
-                prediction_horizon=prediction_horizon,
             ))
             batch_results.append({
                 'row': row_number,
                 'machine_type': machine_type,
-                'horizon': HORIZON_MAP[prediction_horizon],
                 'result': result,
                 'label': 'Failure' if result else 'Normal',
                 'probability': round(probability * 100, 1),
@@ -276,6 +312,21 @@ def batch_prediction(request):
         with transaction.atomic():
             Prediction.objects.bulk_create(history, batch_size=1000)
         messages.success(request, f'{len(batch_results)} rows processed.')
+        failures = [row for row in batch_results if row['result'] == 1]
+        if failures:
+            alert_lines = ['Machine failures were predicted in the uploaded CSV:']
+            alert_lines.extend(
+                f"Row {row['row']}: Type {row['machine_type']}, "
+                f"confidence {row['probability']:.1f}%"
+                for row in failures
+            )
+            try:
+                send_failure_alert('\n'.join(alert_lines))
+            except (OSError, RuntimeError, smtplib.SMTPException, ValueError) as exc:
+                messages.error(
+                    request,
+                    f'CSV predictions saved, but the failure alert email could not be sent: {exc}',
+                )
         request.session['batch_results'] = batch_results
         return redirect('prediction')
     except (UnicodeDecodeError, csv.Error, KeyError, ValueError,
@@ -285,6 +336,7 @@ def batch_prediction(request):
 
 
 def register(request):
+    """T5alli el user ya3mel compte w tconnectih ba3d ma yetsajjel."""
     if request.user.is_authenticated:
         return redirect('dashboard')
     if request.method == 'POST':

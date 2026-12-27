@@ -1,8 +1,8 @@
 import json
 from pathlib import Path
 
-import numpy as np
 import joblib
+import pandas as pd
 from imblearn.over_sampling import SMOTE
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.metrics import accuracy_score, f1_score, precision_score, recall_score
@@ -10,8 +10,13 @@ from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import StandardScaler
 
 
+BASE_DIR = Path(__file__).resolve().parents[2]
 MODEL_DIR = Path(__file__).resolve().parent.parent / 'ml_models'
-MODEL_DIR.mkdir(parents=True, exist_ok=True)
+DATASET_PATH = (
+    BASE_DIR
+    / 'ai4i+2020+predictive+maintenance+dataset'
+    / 'ai4i2020.csv'
+)
 FEATURE_NAMES = [
     'Air temperature [K]',
     'Process temperature [K]',
@@ -23,53 +28,33 @@ FEATURE_NAMES = [
 ]
 
 
-def generate_demo_data(rows=12000, random_state=42):
-    rng = np.random.default_rng(random_state)
-    machine_type = rng.choice([0, 1, 2], size=rows)
-    air_temperature = rng.normal(300, 2.5, rows)
-    process_temperature = air_temperature + rng.normal(10, 1.2, rows)
-    rotational_speed = rng.normal(1550, 220, rows)
-    torque = rng.normal(40, 12, rows)
-    tool_wear = rng.uniform(0, 250, rows)
-
-    risk = (
-        (tool_wear > 190) * 1.5
-        + (torque > 52) * 1.5
-        + (rotational_speed < 1400) * 1.2
-        + (machine_type == 2) * 0.5
-        + ((process_temperature - air_temperature) > 12) * 0.8
-    )
-    failure = (
-        risk + rng.normal(0, 0.55, rows) >= 2.2
-    )
-    features = np.column_stack([
-        air_temperature,
-        process_temperature,
-        rotational_speed,
-        torque,
-        tool_wear,
-        machine_type == 0,
-        machine_type == 1,
-    ])
-    return features, failure.astype(int)
-
-
 def train():
-    features, labels = generate_demo_data()
+    df = pd.read_csv(DATASET_PATH)
+    columns_to_drop = [
+        'Machine failure', 'UDI', 'Product ID', 'TWF', 'HDF', 'PWF', 'OSF', 'RNF'
+    ]
+    X = pd.get_dummies(
+        df.drop(columns=columns_to_drop, errors='ignore'),
+        drop_first=True,
+        dtype=int,
+    )
+    y = df['Machine failure']
+
+    data = pd.concat([X, y], axis=1).drop_duplicates()
+    X = data.drop(columns='Machine failure')
+    y = data['Machine failure']
+    if list(X.columns) != FEATURE_NAMES:
+        raise ValueError(f'Unexpected feature columns: {list(X.columns)}')
+
     X_train, X_test, y_train, y_test = train_test_split(
-        features, labels, test_size=0.25, random_state=42, stratify=labels
+        X, y, test_size=0.2, random_state=42, stratify=y
     )
     scaler = StandardScaler()
-    X_train = scaler.fit_transform(X_train)
-    X_test = scaler.transform(X_test)
+    X_train = scaler.fit_transform(X_train.to_numpy())
+    X_test = scaler.transform(X_test.to_numpy())
 
     X_train, y_train = SMOTE(random_state=42).fit_resample(X_train, y_train)
-    model = RandomForestClassifier(
-        n_estimators=300,
-        max_depth=14,
-        random_state=42,
-        class_weight='balanced',
-    )
+    model = RandomForestClassifier(random_state=42)
     model.fit(X_train, y_train)
 
     predictions = model.predict(X_test)
@@ -80,12 +65,12 @@ def train():
         'f1': round(f1_score(y_test, predictions, zero_division=0), 4),
     }
 
-    bundle = {
+    MODEL_DIR.mkdir(parents=True, exist_ok=True)
+    joblib.dump({
         'model': model,
         'scaler': scaler,
         'feature_names': FEATURE_NAMES,
-    }
-    joblib.dump(bundle, MODEL_DIR / 'random_forest_model.pkl')
+    }, MODEL_DIR / 'random_forest_model.pkl')
     (MODEL_DIR / 'metrics.json').write_text(json.dumps(metrics, indent=2))
     print(json.dumps(metrics, indent=2))
 
