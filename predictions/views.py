@@ -14,6 +14,7 @@ from django.db import transaction
 from django.shortcuts import redirect, render
 from django.contrib import messages
 from django.core.mail import send_mail
+from django.template.loader import render_to_string
 from django.contrib.auth import login
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.forms import UserCreationForm
@@ -94,7 +95,7 @@ def predict_row(machine_type, air_temperature, process_temperature,
     return predict_features([machine_features(machine_type, values)])[0]
 
 
-def send_failure_alert(message):
+def send_failure_alert(message, html_message=None):
     """Tba3ath email alert ki el modele yetwa9a3 panne."""
     if not settings.MAIL_ALERT_TO:
         raise RuntimeError('Configure MAIL_ALERT_TO to receive failure alerts.')
@@ -109,6 +110,7 @@ def send_failure_alert(message):
         settings.DEFAULT_FROM_EMAIL,
         [settings.MAIL_ALERT_TO],
         fail_silently=False,
+        html_message=html_message,
     )
     if sent_count != 1:
         raise RuntimeError('The failure alert email was not accepted for delivery.')
@@ -320,8 +322,12 @@ def batch_prediction(request):
                 f"confidence {row['probability']:.1f}%"
                 for row in failures
             )
+            html_message = render_to_string(
+                'predictions/emails/batch_failure_alert.html',
+                {'failures': failures},
+            )
             try:
-                send_failure_alert('\n'.join(alert_lines))
+                send_failure_alert('\n'.join(alert_lines), html_message)
             except (OSError, RuntimeError, smtplib.SMTPException, ValueError) as exc:
                 messages.error(
                     request,

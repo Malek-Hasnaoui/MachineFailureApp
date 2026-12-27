@@ -188,3 +188,7 @@ class SingleMachinePredictionTests(TestCase):
         self.assertEqual(response.status_code, 302)
         send_mail_mock.assert_called_once()
         self.assertIn('Row 2: Type H', send_mail_mock.call_args.args[1])
+        html_message = send_mail_mock.call_args.kwargs['html_message']
+        self.assertIn('CSV row', html_message)
+        self.assertIn('>H</td>', html_message)
+        self.assertIn('85.0%', html_message)
